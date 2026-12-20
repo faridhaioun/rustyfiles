@@ -1169,6 +1169,10 @@ pub struct Settings {
     pub saved_sessions: Vec<NamedSession>,
     /// User pins. `None` = the default known folders.
     pub pinned: Option<Vec<PathBuf>>,
+    /// Folders marked "Add to favorites" in the folder menus, shown starred at the top of the
+    /// sidebar (`crate::favorites`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorite_folders: Vec<PathBuf>,
     /// Folder aliases: `@name` in the address box (Files' folder aliases).
     pub folder_aliases: std::collections::BTreeMap<String, PathBuf>,
     /// The drives that are not listed (the sidebar, the Home page, the address bar's list of drives), as letters ("V"). A drive
@@ -2278,6 +2282,7 @@ impl Default for Settings {
             session_active: 0,
             saved_sessions: Vec::new(),
             pinned: None,
+            favorite_folders: Vec::new(),
             folder_aliases: Default::default(),
             hidden_drives: Vec::new(),
             hidden_places: Vec::new(),

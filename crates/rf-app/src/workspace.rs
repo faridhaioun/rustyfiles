@@ -6686,6 +6686,7 @@ impl Workspace {
             crate::settings::update(cx, |s| s.pinned = Some(list));
         }
         crate::sidebar_groups::follow(cx, from, Some(to));
+        crate::favorites::follow(cx, from, Some(to));
         self.places.update(cx, |p, cx| p.refresh(cx));
         for t in &self.tabs {
             for v in std::iter::once(&t.left).chain(t.right.as_ref()) {
@@ -7251,6 +7252,8 @@ impl Workspace {
         let renamable_sel = has_sel && !in_shell;
         // Ferry sends files from the disk: not a phone's items, nor an archive's (by the name alone: nothing is asked of the disk here)
         let ferry_sel = has_sel && in_folder && !in_shell && !tab.location().path().is_some_and(crate::archive_view::is_browsable_path_by_name);
+        // (the templates open like folders through the tree: offered on a real folder only)
+        let templates_ok = tab.location().path().is_some_and(|path| !crate::archive_view::is_browsable_path(path) && !rf_win::ftp::is_remote(path));
         let preview_open = self.preview_open && !self.preview_no_room;
         let windows_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         let command_width = if windows_theme && self.viewport_w >= 1200. { px(46.) } else { px(36.) };
@@ -7394,6 +7397,11 @@ impl Workspace {
                 "new" => on("new").then(|| {
                     let label = if windows_theme { crate::i18n::tx("Yeni", "New") } else { crate::i18n::t("Yeni") };
                     drop("cb-new", L::CirclePlus, Some(label), "Yeni öğe", in_folder, look("new"), cx, |_, _| crate::ctx_menu::BarMenu::New).into_any_element()
+                }),
+                // the folder-tree templates: the drop-down lists them to run here, plus saving this folder and the manager
+                "templates" => on("templates").then(|| {
+                    drop("cb-templates", L::FolderTree, Some(crate::i18n::t("Templates")), "Templates", templates_ok, look("templates"), cx, |_, _| crate::ctx_menu::BarMenu::Templates)
+                        .into_any_element()
                 }),
                 "newfolder" => extra("newfolder").then(|| {
                     cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder, look("newfolder"), cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx)).into_any_element()
@@ -8592,6 +8600,7 @@ impl Workspace {
         let cur = self.active_tab().read(cx).location().clone();
         let places = self.places.read(cx);
         let pinned = places.pinned.clone();
+        let favorites = cx.global::<crate::settings::Settings>().favorite_folders.clone();
         // (a drive hidden from the sidebar only stays on Home: `hidden_places`, a discussion of 2026-11-30)
         let side_hidden = &cx.global::<crate::settings::Settings>().hidden_places;
         let drives: Vec<_> = places
@@ -8714,6 +8723,26 @@ impl Workspace {
             cx,
             &["user-home", "folder-home"],
         ));
+        // Favourite folders (right-click a folder > Add to favorites): starred rows at the top of the sidebar.
+        if !favorites.is_empty() {
+            let fav_folded = folded("favorites");
+            head = head.child(self.sidebar_fold(header(t!("Favorites")), t!("Favorites"), "favorites", fav_folded, rail, p, cx));
+            if !fav_folded {
+                let fav_names: Vec<String> = favorites.iter().map(|path| rf_core::history::display_name(path)).collect();
+                let named: Vec<(String, &Path)> = fav_names.into_iter().zip(favorites.iter().map(|path| path.as_path())).collect();
+                for (i, (path, label)) in favorites.iter().zip(crate::places::pin_labels(&named)).enumerate() {
+                    let loc = Location::Path(path.clone());
+                    let active = cur == loc;
+                    let tip: SharedString = path.to_string_lossy().into_owned().into();
+                    head = head.child(
+                        div()
+                            .id(("sb-fav-wrap", i))
+                            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                            .child(self.sidebar_item(("sb-fav", i).into(), L::Star, p.accent, label, loc, active, false, None, p, cx, crate::icon_theme::FOLDER_NAMES)),
+                    );
+                }
+            }
+        }
         if !rail && explorer_look {
             head = head.child(div().mx_2().mt(px(if extra_compact { 4. } else { 8. })).mb(below_divider).h(px(1.)).flex_shrink_0().bg(section_divider));
         }
@@ -8764,7 +8793,7 @@ impl Workspace {
         };
         let bin_layout = sidebar_bin_layout(recycle_place, recycle_shown, self.hd_installed, hd_top);
         // the open folder is already a selected row of the sidebar (a pinned folder or a drive): the tree draws no second selection
-        let mut shown_elsewhere = pinned.iter().any(|f| cur == Location::Path(f.path.clone()));
+        let mut shown_elsewhere = pinned.iter().any(|f| cur == Location::Path(f.path.clone())) || favorites.iter().any(|path| cur == Location::Path(path.clone()));
         let labels = {
             // a pin shows its own folder name or the name from desktop.ini and only a built in title is translated
             // (the cache only: the places reading filled it on a worker)
@@ -11633,7 +11662,7 @@ impl Render for Workspace {
         }
         // the hosted preview handler is a separate window: hide it whenever something of ours
         // could be under it (pane closed, a dialog or the Status Center open, palette, bulk rename)
-        let overlay_open = crate::prompt::current(window, cx).is_some() || crate::conflict_dialog::current(window, cx).is_some() || self.ops.read(cx).open || self.palette.is_some() || self.quick_jump.is_some() || self.bulk.is_some() || crate::organizer::is_open(window, cx) || crate::prop_chooser::is_open(window, cx) || crate::torrent_choice::is_open(window, cx);
+        let overlay_open = crate::prompt::current(window, cx).is_some() || crate::conflict_dialog::current(window, cx).is_some() || self.ops.read(cx).open || self.palette.is_some() || self.quick_jump.is_some() || self.bulk.is_some() || crate::organizer::is_open(window, cx) || crate::tree_templates::is_open(window, cx) || crate::prop_chooser::is_open(window, cx) || crate::torrent_choice::is_open(window, cx);
         let covered = !pane_shown || overlay_open || self.quick_look.is_some();
         self.preview.update(cx, |pv, _| pv.set_occluded(covered));
         // the window the shell engine's questions belong to (issue 187: they opened behind it)
@@ -12225,6 +12254,7 @@ impl Render for Workspace {
             .children(quick_look_layer)
             .children(self.palette.clone())
             .children(self.quick_jump.clone())
+            .children(crate::tree_templates::overlay(window, cx))
             .children(crate::fluent_menu::current(window, cx))
             .children(crate::prompt::current(window, cx))
             .children(crate::prop_chooser::overlay(window, cx))

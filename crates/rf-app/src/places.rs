@@ -1155,6 +1155,8 @@ pub fn pins_after(pins: &[std::path::PathBuf], from: &std::path::Path, to: Optio
 pub fn pins_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
     // (the sidebar's folder groups follow it too)
     crate::sidebar_groups::follow(cx, from, to);
+    // (the favourite folders follow it too)
+    crate::favorites::follow(cx, from, to);
     let Some(list) = cx.global::<crate::settings::Settings>().pinned.clone() else { return };
     if let Some(next) = pins_after(&list, from, to) {
         crate::settings::update(cx, move |s| s.pinned = Some(next));

@@ -644,6 +644,15 @@ impl FolderView {
             }
             None => {}
         }
+        // a favourite folder: starred at the top of the sidebar
+        if single_dir && !in_archive && crate::archive_view::split(&target_dir).is_none() && !rf_win::ftp::is_remote(&target_dir) {
+            let d = target_dir.clone();
+            let fav = crate::favorites::is_favorite(&d, cx);
+            let label = if fav { t!("Remove from favorites") } else { t!("Add to favorites") };
+            v.push(Item::action(label, icon(L::Star), move |_, cx| {
+                crate::favorites::toggle(&d, cx);
+            }));
+        }
         // a folder of the user's own in the sidebar's Drives section (issue 408)
         if full && single_dir && crate::archive_view::split(&target_dir).is_none() && target_dir.parent().is_some() {
             let d = target_dir.clone();
@@ -999,6 +1008,21 @@ impl FolderView {
         if redo.is_some() {
             v.push(Item::action(redo_text(redo), icon(L::Redo2), |_, cx| crate::undo::redo(cx)).hint(crate::keymap_editor::menu_keys("Ctrl+Y", cx)));
         }
+        // Folder-tree templates: a saved arborescence made in this folder, or a new template
+        // taken from this folder. (Not inside an archive, on an FTP server or in a search.)
+        if !self.is_search() && !crate::archive_view::is_browsable_path(dir) && !rf_win::ftp::is_remote(dir) {
+            let mut tpl_items: Vec<Item> = Vec::new();
+            for tpl in crate::tree_templates::sorted(cx) {
+                let id = tpl.id;
+                tpl_items.push(Item::action(tpl.name, icon(L::FolderTree), act(me, move |v, w, cx| v.generate_from_template(id, w, cx))));
+            }
+            if !tpl_items.is_empty() {
+                tpl_items.push(Item::Separator);
+            }
+            tpl_items.push(Item::action(t!("Save this folder as a template..."), icon(L::Save), act(me, |v, w, cx| v.save_folder_as_template(w, cx))));
+            tpl_items.push(Item::action(t!("Manage templates..."), icon(L::Settings), move |w, cx| crate::tree_templates::open_manager(w, cx)));
+            v.push(Item::sub(t!("From a template"), icon(L::FolderTree), tpl_items));
+        }
         let fallback = Rc::new(own_new_items(me));
         v.push(Item::Sub { hint: None, mnemonic: None, label: t!("Yeni").into(), icon: icon(L::CirclePlus), items: Sub::Pending { key: "new", fallback: Some(fallback) }, click: None });
         // (the archive's top level is the archive FILE, which exists: only a real folder is not inside one, issue 447)
@@ -1012,6 +1036,15 @@ impl FolderView {
         }
         let d = dir.to_path_buf();
         v.push(Item::action(t!("Kenar çubuğuna sabitle"), icon(L::Pin), act(me, move |v, _, cx| v.pin(d.clone(), cx))));
+        // the open folder itself as a favourite: starred at the top of the sidebar
+        if !self.is_search() && !in_archive && !rf_win::ftp::is_remote(dir) && crate::archive_view::split(dir).is_none() {
+            let fav_dir = dir.to_path_buf();
+            let fav = crate::favorites::is_favorite(&fav_dir, cx);
+            let label = if fav { t!("Remove from favorites") } else { t!("Add to favorites") };
+            v.push(Item::action(label, icon(L::Star), move |_, cx| {
+                crate::favorites::toggle(&fav_dir, cx);
+            }));
+        }
         v.push(Item::action(t!("Yolu kopyala"), icon(L::ClipboardCopy), act(me, |v, _, cx| v.copy_path(cx))));
         let folder = dir.to_path_buf();
         v.push(Item::action(t!("Adı kopyala"), icon(L::ClipboardCopy), move |_, cx| crate::ops::copy_folder_name(&folder, cx)));
@@ -1251,6 +1284,8 @@ pub enum BarMenu {
     Extract,
     /// The optional Ferry button: the "Ferry ile gönder" submenu for the selection, the devices nearby in one click.
     Ferry,
+    /// The Templates button: the saved folder-tree templates to create here, then saving this folder as one and opening the manager.
+    Templates,
 }
 
 impl FolderView {
@@ -1316,6 +1351,21 @@ impl FolderView {
                     return;
                 }
                 crate::ferry::menu_items(&sel, cx)
+            }
+            BarMenu::Templates => {
+                // the saved templates first (one click each, filling in their variables and creating
+                // them in this folder), then saving this folder as one and the manager.
+                let mut v: Vec<Item> = Vec::new();
+                for tpl in crate::tree_templates::sorted(cx) {
+                    let id = tpl.id;
+                    v.push(Item::action(tpl.name, icon(L::FolderTree), act(&me, move |view, w, cx| view.generate_from_template(id, w, cx))));
+                }
+                if !v.is_empty() {
+                    v.push(Item::Separator);
+                }
+                v.push(Item::action(t!("Save this folder as a template..."), icon(L::Save), act(&me, |view, w, cx| view.save_folder_as_template(w, cx))));
+                v.push(Item::action(t!("Manage templates..."), icon(L::Settings), |w, cx| crate::tree_templates::open_manager(w, cx)));
+                v
             }
             BarMenu::More => {
                 // (what it holds: `MORE_KEYS`, less what `more_left_out` takes away)
